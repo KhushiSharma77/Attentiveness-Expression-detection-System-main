@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+    <title>Attendance System - Dashboard</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+    <style>
+        /* CSS remains the same */
+        body { background-color: #f8f9fa; }
+        .navbar { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+        .card { border: none; border-radius: 10px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.07); transition: transform 0.2s; }
+        .card:hover { transform: translateY(-2px); }
+        .stats-card { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; }
+        .stats-card .card-body { padding: 20px; }
+        .stats-number { font-size: 2.5rem; font-weight: bold; margin-bottom: 5px; }
+        .stats-label { font-size: 0.9rem; opacity: 0.9; }
+        .btn-control { border-radius: 25px; padding: 10px 30px; font-weight: 600; transition: all 0.3s; }
+        .btn-start { background: linear-gradient(135deg, #28a745 0%, #20c997 100%); border: none; color: white; }
+        .btn-stop { background: linear-gradient(135deg, #dc3545 0%, #fd7e14 100%); border: none; color: white; }
+        .table { border-radius: 8px; overflow: hidden; }
+        .table thead th { background-color: #667eea; color: white; border: none; }
+        .status-present { color: #28a745; font-weight: bold; }
+        .status-absent { color: #dc3545; font-weight: bold; }
+        .monitoring-indicator { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 8px; }
+        .monitoring-active { background-color: #28a745; animation: pulse 2s infinite; }
+        .monitoring-inactive { background-color: #6c757d; }
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        .fa-spin { animation: spin 1s linear infinite; }
+        .detection-card { max-height: 400px; overflow-y: auto; }
+        .detection-item { padding: 10px; margin: 5px 0; border-radius: 8px; border-left: 4px solid; }
+        .detection-present { background-color: #d4edda; border-left-color: #28a745; }
+        .detection-unknown { background-color: #fff3cd; border-left-color: #ffc107; }
+    </style>
+</head>
+<body>
+    <nav class="navbar navbar-expand-lg navbar-dark">
+        <div class="container">
+            <a class="navbar-brand" href="#">
+                <i class="fas fa-user-check"></i> Attendance System
+            </a>
+            <div class="navbar-nav ms-auto">
+                <span class="navbar-text me-3">
+                    Welcome, {{ username }}!
+                </span>
+                <a href="{{ url_for('logout') }}" class="btn btn-outline-light btn-sm">Logout</a>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container mt-4">
+        <div class="row mb-4">
+            <div class="col-md-12">
+                <div class="card">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <div>
+                                <h5 class="card-title mb-0">
+                                    <span class="monitoring-indicator {{ 'monitoring-active' if monitoring else 'monitoring-inactive' }}"></span>
+                                    Attendance Monitoring
+                                </h5>
+                                <small class="text-muted">
+                                    {{ "Active - Detecting faces in real-time" if monitoring else "Inactive - Click Start to begin monitoring" }}
+                                </small>
+                            </div>
+                            <div>
+                                {% if not monitoring %}
+                                <button id="startBtn" class="btn btn-control btn-start">
+                                    <i class="fas fa-play"></i> Start Monitoring
+                                </button>
+                                {% else %}
+                                <button id="stopBtn" class="btn btn-control btn-stop">
+                                    <i class="fas fa-stop"></i> Stop Monitoring
+                                </button>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="row mb-4">
+            <div class="col-12">
+                <div class="alert alert-info" id="connection-status">
+                    <i class="fas fa-info-circle"></i> Connecting to server...
+                </div>
+            </div>
+        </div>
+
+        <!-- Attentiveness Status -->
+        <div class="row mb-4">
+            <div class="col-md-6">
+                <div class="card">
+                    <div class="card-header">
+                        <h6 class="mb-0">
+                            <i class="fas fa-brain"></i> Attentiveness Status
+                        </h6>
+                    </div>
+                    <div class="card-body">
+                        <div class="row">
+                            <div class="col-6">
+                                <div class="text-center">
+                                    <div class="h4 mb-1" id="attentivenessStatus">ATTENTIVE</div>
+                                    <small class="text-muted">Current Status</small>
+                                </div>
+                            </div>
+                            <div class="col-6">
+                                <div class="text-center">
+                                    <div class="h4 mb-1" id="attentivenessPercentage">100%</div>
+                                    <small class="text-muted">Attentiveness Rate</small>
+                                </div>
+                            </div>
+                        </div>
+                        <hr>
+                        <div class="row">
+                            <div class="col-6">
+                                <div class="text-center">
+                                    <div class="h6 mb-1" id="currentExpression">NEUTRAL</div>
+                                    <small class="text-muted">Expression</small>
+                                </div>
+                            </div>
+                            <div class="col-6">
+                                <div class="text-center">
+                                    <div class="h6 mb-1" id="distractionEvents">0</div>
+                                    <small class="text-muted">Distraction Events</small>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-6">
+                <div class="card">
+                    <div class="card-header">
+                        <h6 class="mb-0">
+                            <i class="fas fa-eye"></i> Head Pose & Metrics
+                        </h6>
+                    </div>
+                    <div class="card-body">
+                        <div class="row">
+                            <div class="col-6">
+                                <div class="text-center">
+                                    <div class="h6 mb-1" id="yawAngle">0.0°</div>
+                                    <small class="text-muted">Yaw Angle</small>
+                                </div>
+                            </div>
+                            <div class="col-6">
+                                <div class="text-center">
+                                    <div class="h6 mb-1" id="pitchAngle">0.0°</div>
+                                    <small class="text-muted">Pitch Angle</small>
+                                </div>
+                            </div>
+                        </div>
+                        <hr>
+                        <div class="row">
+                            <div class="col-6">
+                                <div class="text-center">
+                                    <div class="h6 mb-1" id="marValue">0.00</div>
+                                    <small class="text-muted">Mouth Aspect Ratio</small>
+                                </div>
+                            </div>
+                            <div class="col-6">
+                                <div class="text-center">
+                                    <div class="h6 mb-1" id="ebhValue">0.00</div>
+                                    <small class="text-muted">Eyebrow Height</small>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="row mb-4">
+            <div class="col-md-3">
+                <div class="card stats-card">
+                    <div class="card-body text-center">
+                        <div class="stats-number" id="totalEnrolledStat">{{ report.total_enrolled }}</div>
+                        <div class="stats-label">Total Enrolled</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-3">
+                <div class="card stats-card">
+                    <div class="card-body text-center">
+                        <div class="stats-number" id="presentTodayStat">{{ report.total_present }}</div>
+                        <div class="stats-label">Present Today</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-3">
+                <div class="card stats-card">
+                    <div class="card-body text-center">
+                        <div class="stats-number" id="absentTodayStat">{{ report.total_absent }}</div>
+                        <div class="stats-label">Absent Today</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-3">
+                <div class="card stats-card">
+                    <div class="card-body text-center">
+                        <div class="stats-number" id="attendanceRateStat">{{ "%.1f"|format((report.total_present / report.total_enrolled * 100) if report.total_enrolled > 0 else 0) }}%</div>
+                        <div class="stats-label">Attendance Rate</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="row">
+            <div class="col-md-4">
+                <div class="card detection-card">
+                    <div class="card-header">
+                        <h6 class="mb-0">
+                            <i class="fas fa-video"></i> Live Detections
+                        </h6>
+                    </div>
+                    <div class="card-body" id="detectionsList">
+                        <p class="text-muted text-center">No detections yet. Start monitoring to see live results.</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-md-4">
+                <div class="card">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <h6 class="mb-0">
+                            <i class="fas fa-check-circle text-success"></i> Present Students
+                        </h6>
+                        <span class="badge bg-success" id="presentBadge">{{ report.present|length }}</span>
+                    </div>
+                    <div class="card-body">
+                        <div id="presentTableContainer">
+                            {% if report.present %}
+                            <div class="table-responsive">
+                                <table class="table table-sm" id="presentTable">
+                                    <thead>
+                                        <tr>
+                                            <th>Name</th>
+                                            <th>ID</th>
+                                            <th>Time</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for student in report.present %}
+                                        <tr>
+                                            <td>{{ student.name }}</td>
+                                            <td><small class="text-muted">{{ student.id }}</small></td>
+                                            <td><small>{{ student.timestamp }}</small></td>
+                                        </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                            {% else %}
+                            <p class="text-muted text-center mb-0" id="noPresentMsg">No students marked present yet.</p>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-md-4">
+                <div class="card">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <h6 class="mb-0">
+                            <i class="fas fa-times-circle text-danger"></i> Absent Students
+                        </h6>
+                        <span class="badge bg-danger" id="absentBadge">{{ report.absent|length }}</span>
+                    </div>
+                    <div class="card-body">
+                        <div id="absentTableContainer">
+                            {% if report.absent %}
+                            <div class="table-responsive">
+                                <table class="table table-sm" id="absentTable">
+                                    <thead>
+                                        <tr>
+                                            <th>Name</th>
+                                            <th>ID</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for student in report.absent %}
+                                        <tr>
+                                            <td>{{ student.name }}</td>
+                                            <td><small class="text-muted">{{ student.id }}</small></td>
+                                        </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                            {% else %}
+                            <p class="text-muted text-center mb-0" id="noAbsentMsg">All enrolled students are present!</p>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        const socket = io();
+        const startBtn = document.getElementById('startBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const detectionsList = document.getElementById('detectionsList');
+        
+        // --- Stat Elements (Added IDs for easier JS access) ---
+        const totalEnrolledStat = document.getElementById('totalEnrolledStat');
+        const presentTodayStat = document.getElementById('presentTodayStat');
+        const absentTodayStat = document.getElementById('absentTodayStat');
+        const attendanceRateStat = document.getElementById('attendanceRateStat');
+        const presentBadge = document.getElementById('presentBadge');
+        const absentBadge = document.getElementById('absentBadge');
+
+        // Control buttons logic (Remains the same as it relies on server routes)
+        if (startBtn) {
+            startBtn.addEventListener('click', function() {
+                startBtn.disabled = true;
+                startBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Starting...';
+
+                fetch('/start_monitoring')
+                    .then(response => response.json())
+                    .then(data => {
+                        if (data.success) {
+                            location.reload();
+                        } else {
+                            alert('Error: ' + data.message);
+                            startBtn.disabled = false;
+                            startBtn.innerHTML = '<i class="fas fa-play"></i> Start Monitoring';
+                        }
+                    })
+                    .catch(error => {
+                        alert('Network error: ' + error.message);
+                        startBtn.disabled = false;
+                        startBtn.innerHTML = '<i class="fas fa-play"></i> Start Monitoring';
+                    });
+            });
+        }
+
+        if (stopBtn) {
+            stopBtn.addEventListener('click', function() {
+                stopBtn.disabled = true;
+                stopBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Stopping...';
+
+                fetch('/stop_monitoring')
+                    .then(response => response.json())
+                    .then(data => {
+                        if (data.success) {
+                            location.reload();
+                        } else {
+                            alert('Error: ' + data.message);
+                            stopBtn.disabled = false;
+                            stopBtn.innerHTML = '<i class="fas fa-stop"></i> Stop Monitoring';
+                        }
+                    })
+                    .catch(error => {
+                        alert('Network error: ' + error.message);
+                        stopBtn.disabled = false;
+                        stopBtn.innerHTML = '<i class="fas fa-stop"></i> Stop Monitoring';
+                    });
+            });
+        }
+
+        // Socket.IO for real-time updates
+        socket.on('connect', function() {
+            console.log('Connected to server');
+            updateConnectionStatus('success', '<i class="fas fa-check-circle"></i> Connected to server - Real-time updates active');
+        });
+
+        socket.on('disconnect', function() {
+            console.log('Disconnected from server');
+            updateConnectionStatus('warning', '<i class="fas fa-exclamation-triangle"></i> Disconnected from server - Real-time updates paused');
+        });
+        
+        // Socket event: attendance_update
+        socket.on('attendance_update', function(data) {
+            try {
+                updateDetections(data.detections);
+                // FIX: Pass all necessary data to updateStats
+                updateStats(data.present_count, data.total_enrolled, data.total_absent, data.present_students, data.absent_students);
+                
+                // Update attentiveness information
+                updateAttentiveness(data);
+            } catch (error) {
+                console.error('Error updating attendance:', error);
+            }
+        });
+
+        function updateDetections(detections) {
+            try {
+                if (!detections || detections.length === 0) {
+                    detectionsList.innerHTML = '<p class="text-muted text-center">No faces detected.</p>';
+                    return;
+                }
+
+                let html = '';
+                detections.forEach(detection => {
+                    const cssClass = detection.status === 'present' ? 'detection-present' : 'detection-unknown';
+                    const icon = detection.status === 'present' ? 'check-circle' : 'question-circle';
+                    const color = detection.status === 'present' ? 'success' : 'warning';
+
+                    html += `
+                        <div class="detection-item ${cssClass}">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <div>
+                                    <i class="fas fa-${icon} text-${color}"></i>
+                                    <strong>${detection.name || 'Unknown'}</strong>
+                                    <small class="text-muted">(${detection.id || 'N/A'})</small>
+                                </div>
+                                <small class="text-${color}">${(detection.status || 'unknown').toUpperCase()}</small>
+                            </div>
+                        </div>
+                    `;
+                });
+                detectionsList.innerHTML = html;
+            } catch (error) {
+                console.error('Error updating detections:', error);
+                detectionsList.innerHTML = '<p class="text-danger text-center">Error loading detections.</p>';
+            }
+        }
+
+        // FIX: Rebuilt updateStats function to correctly target and update all dynamic elements
+        function updateStats(present, total_enrolled, total_absent, present_students_list, absent_students_list) {
+            try {
+                if (!totalEnrolledStat || !presentTodayStat || !absentTodayStat || !attendanceRateStat) return;
+                
+                // 1. Update main stats numbers
+                presentTodayStat.textContent = present;
+                absentTodayStat.textContent = total_absent;
+                
+                // 2. Update attendance rate
+                const rate = total_enrolled > 0 ? ((present / total_enrolled) * 100).toFixed(1) : 0;
+                attendanceRateStat.textContent = rate + '%';
+                
+                // 3. Update badges
+                presentBadge.textContent = present;
+                absentBadge.textContent = total_absent;
+
+                // 4. Update Present Students Table
+                const presentTableContainer = document.getElementById('presentTableContainer');
+                let presentTableHTML = '<p class="text-muted text-center mb-0" id="noPresentMsg">No students marked present yet.</p>';
+
+                if (present_students_list && present_students_list.length > 0) {
+                    let tableBody = '';
+                    present_students_list.forEach(student => {
+                        tableBody += `
+                            <tr>
+                                <td>${student.name}</td>
+                                <td><small class="text-muted">${student.id}</small></td>
+                                <td><small>${student.timestamp}</small></td>
+                            </tr>
+                        `;
+                    });
+                    presentTableHTML = `
+                        <div class="table-responsive">
+                            <table class="table table-sm" id="presentTable">
+                                <thead>
+                                    <tr>
+                                        <th>Name</th>
+                                        <th>ID</th>
+                                        <th>Time</th>
+                                    </tr>
+                                </thead>
+                                <tbody>${tableBody}</tbody>
+                            </table>
+                        </div>
+                    `;
+                }
+                presentTableContainer.innerHTML = presentTableHTML;
+
+                // 5. Update Absent Students Table
+                const absentTableContainer = document.getElementById('absentTableContainer');
+                let absentTableHTML = total_enrolled > 0 ? '<p class="text-muted text-center mb-0" id="noAbsentMsg">All enrolled students are present!</p>' : '<p class="text-muted text-center mb-0" id="noAbsentMsg">No students enrolled.</p>';
+
+                if (absent_students_list && absent_students_list.length > 0) {
+                    let tableBody = '';
+                    absent_students_list.forEach(student => {
+                        tableBody += `
+                            <tr>
+                                <td>${student.name}</td>
+                                <td><small class="text-muted">${student.id}</small></td>
+                            </tr>
+                        `;
+                    });
+                    absentTableHTML = `
+                        <div class="table-responsive">
+                            <table class="table table-sm" id="absentTable">
+                                <thead>
+                                    <tr>
+                                        <th>Name</th>
+                                        <th>ID</th>
+                                    </tr>
+                                </thead>
+                                <tbody>${tableBody}</tbody>
+                            </table>
+                        </div>
+                    `;
+                }
+                absentTableContainer.innerHTML = absentTableHTML;
+
+
+                console.log(`Updated stats - Present: ${present}/${total_enrolled}`);
+            } catch (error) {
+                console.error('Error updating stats:', error);
+            }
+        }
+
+        function updateAttentiveness(data) {
+            try {
+                // Update attentiveness status
+                const statusElement = document.getElementById('attentivenessStatus');
+                if (statusElement && data.attentiveness_status) {
+                    statusElement.textContent = data.attentiveness_status;
+                    // Update color based on status
+                    if (data.attentiveness_status === 'ATTENTIVE') {
+                        statusElement.style.color = '#28a745';
+                    } else if (data.attentiveness_status === 'DISTRACTED') {
+                        statusElement.style.color = '#dc3545';
+                    } else if (data.attentiveness_status === 'BUFFERING') {
+                        statusElement.style.color = '#ffc107';
+                    }
+                }
+
+                // Update attentiveness percentage (if available)
+                const percentageElement = document.getElementById('attentivenessPercentage');
+                if (percentageElement && data.attentiveness_percentage !== undefined) {
+                    percentageElement.textContent = data.attentiveness_percentage.toFixed(1) + '%';
+                }
+
+                // Update current expression
+                const expressionElement = document.getElementById('currentExpression');
+                if (expressionElement && data.current_expression) {
+                    expressionElement.textContent = data.current_expression;
+                }
+
+                // Update distraction events
+                const distractionElement = document.getElementById('distractionEvents');
+                if (distractionElement && data.distraction_events !== undefined) {
+                    distractionElement.textContent = data.distraction_events;
+                }
+
+                // Update head pose angles
+                const yawElement = document.getElementById('yawAngle');
+                if (yawElement && data.yaw_angle !== undefined) {
+                    yawElement.textContent = data.yaw_angle.toFixed(1) + '°';
+                }
+
+                const pitchElement = document.getElementById('pitchAngle');
+                if (pitchElement && data.pitch_angle !== undefined) {
+                    pitchElement.textContent = data.pitch_angle.toFixed(1) + '°';
+                }
+
+                // Update MAR and EBH values
+                const marElement = document.getElementById('marValue');
+                if (marElement && data.mar !== undefined) {
+                    marElement.textContent = data.mar.toFixed(2);
+                }
+
+                const ebhElement = document.getElementById('ebhValue');
+                if (ebhElement && data.ebh !== undefined) {
+                    ebhElement.textContent = data.ebh.toFixed(2);
+                }
+
+            } catch (error) {
+                console.error('Error updating attentiveness:', error);
+            }
+        }
+
+        function updateConnectionStatus(type, message) {
+            const statusElement = document.getElementById('connection-status');
+            if (statusElement) {
+                statusElement.className = `alert alert-${type}`;
+                statusElement.innerHTML = message;
+            }
+        }
+
+        // Auto-refresh stats every 30 seconds (Kept original logic for server side stats refresh)
+        const isMonitoring = {{ 'true' if monitoring else 'false' }} === 'true';
+        setInterval(function() {
+            if (!isMonitoring) return; 
+            
+            // This fetch is usually used to refresh the entire report object if Socket.IO fails
+            fetch('/get_report')
+                .then(response => response.json())
+                .then(data => {
+                    if (data.success) {
+                         // A more robust app would call updateStats(data.report.total_present, data.report.total_enrolled, ...) here
+                         // For now, we rely primarily on the socket.on('attendance_update') event.
+                    }
+                })
+                .catch(error => {
+                    console.log('Error refreshing stats:', error);
+                });
+        }, 30000);
+    </script>
+</body>
+</html>
